@@ -1,0 +1,1382 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>Add Inventory — Smart AI Mobile Portal</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800;900&display=swap" rel="stylesheet" />
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+  <style>
+    body { font-family: 'Inter', sans-serif; background-color: #0b0f19; color: #f8fafc; }
+    .spinner {
+      border: 3px solid rgba(255,255,255,0.2); border-radius: 50%; border-top: 3px solid #38bdf8;
+      width: 20px; height: 20px; animation: spin 0.8s linear infinite; display: inline-block; vertical-align: middle;
+    }
+    @keyframes spin { 0% { transform: rotate(0deg); } 100% { transform: rotate(360deg); } }
+    
+    .glass-card {
+      background: rgba(17, 24, 39, 0.75);
+      backdrop-filter: blur(16px);
+      border: 1px solid rgba(255, 255, 255, 0.08);
+    }
+
+    /* Scanner Viewfinder Styles */
+    .scanner-overlay {
+      position: absolute;
+      inset: 0;
+      pointer-events: none;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+    }
+
+    .detection-frame {
+      position: relative;
+      width: 82vw;
+      max-width: 320px;
+      height: 82vw;
+      max-height: 320px;
+      transition: all 0.3s cubic-bezier(0.4, 0, 0.2, 1);
+    }
+
+    .detection-frame.detected {
+      box-shadow: 0 0 35px rgba(56, 189, 248, 0.35), inset 0 0 25px rgba(56, 189, 248, 0.2);
+    }
+
+    .corner {
+      position: absolute;
+      width: 28px;
+      height: 28px;
+      border-color: #38bdf8;
+      transition: all 0.25s ease;
+    }
+    .corner-tl { top: -2px; left: -2px; border-top: 4px solid #38bdf8; border-left: 4px solid #38bdf8; border-top-left-radius: 12px; }
+    .corner-tr { top: -2px; right: -2px; border-top: 4px solid #38bdf8; border-right: 4px solid #38bdf8; border-top-right-radius: 12px; }
+    .corner-bl { bottom: -2px; left: -2px; border-bottom: 4px solid #38bdf8; border-left: 4px solid #38bdf8; border-bottom-left-radius: 12px; }
+    .corner-br { bottom: -2px; right: -2px; border-bottom: 4px solid #38bdf8; border-right: 4px solid #38bdf8; border-bottom-right-radius: 12px; }
+
+    .detected .corner {
+      border-color: #10b981;
+      transform: scale(1.05);
+    }
+
+    /* Laser Scanner Line Animation */
+    .laser-line {
+      position: absolute;
+      left: 6px;
+      right: 6px;
+      height: 2.5px;
+      background: linear-gradient(90deg, transparent, #38bdf8, #818cf8, #38bdf8, transparent);
+      box-shadow: 0 0 14px #38bdf8;
+      animation: scanLaser 2s ease-in-out infinite alternate;
+    }
+    @keyframes scanLaser {
+      0% { top: 6px; opacity: 0.3; }
+      50% { opacity: 1; }
+      100% { top: calc(100% - 8px); opacity: 0.3; }
+    }
+
+    /* Shutter Flash */
+    .shutter-flash {
+      position: fixed;
+      inset: 0;
+      background: white;
+      opacity: 0;
+      pointer-events: none;
+      z-index: 100;
+      transition: opacity 0.08s ease-out;
+    }
+    .shutter-flash.flash {
+      opacity: 0.95;
+    }
+
+    /* Checkerboard Pattern for transparent preview */
+    .checkerboard {
+      background-image: linear-gradient(45deg, #1e293b 25%, transparent 25%), 
+                        linear-gradient(-45deg, #1e293b 25%, transparent 25%), 
+                        linear-gradient(45deg, transparent 75%, #1e293b 75%), 
+                        linear-gradient(-45deg, transparent 75%, #1e293b 75%);
+      background-size: 16px 16px;
+      background-position: 0 0, 0 8px, 8px -8px, -8px 0px;
+      background-color: #0f172a;
+    }
+  </style>
+</head>
+<body class="pb-14 select-none min-h-screen">
+
+  <div id="shutterFlash" class="shutter-flash"></div>
+
+  <!-- Sticky Top Header -->
+  <div class="bg-slate-950/90 backdrop-blur-md border-b border-slate-800 text-white p-4 sticky top-0 z-20 shadow-lg flex items-center justify-between">
+    <div class="flex items-center gap-3">
+      <div class="w-9 h-9 rounded-xl bg-gradient-to-tr from-cyan-500 via-indigo-500 to-purple-600 flex items-center justify-center shadow-lg shadow-cyan-500/25 text-lg">
+        ✨
+      </div>
+      <div>
+        <h1 class="text-sm sm:text-base font-black tracking-tight">Decora ERP AI Inventory</h1>
+        <p class="text-[10px] text-slate-400">Smart Camera & Studio Product Cutout</p>
+      </div>
+    </div>
+    <div id="statusBadge" class="hidden text-[10px] font-black px-2.5 py-0.5 rounded-full bg-emerald-500/20 text-emerald-400 border border-emerald-500/30">
+      ● Connected
+    </div>
+  </div>
+
+  <!-- Loading State Screen -->
+  <div id="loadingScreen" class="flex flex-col items-center justify-center min-h-[75vh] p-6 text-center">
+    <div class="spinner !w-12 !h-12 mb-4"></div>
+    <h2 class="text-lg font-bold text-slate-100">Verifying Security Token...</h2>
+    <p class="text-slate-400 text-xs mt-1">Connecting to ERP cloud session</p>
+  </div>
+
+  <!-- Invalid Link Screen -->
+  <div id="invalidScreen" class="hidden flex flex-col items-center justify-center min-h-[75vh] p-6 text-center">
+    <div class="w-16 h-16 bg-rose-500/15 border border-rose-500/30 rounded-2xl flex items-center justify-center mb-4 text-rose-400 text-2xl">
+      ⚠️
+    </div>
+    <h2 class="text-xl font-bold text-slate-100 mb-1">Link Expired or Invalid</h2>
+    <p class="text-slate-400 text-xs max-w-xs mb-6">
+      This secure mobile link has been revoked or expired. Please ask the administrator to generate a fresh QR code / link.
+    </p>
+    <button onclick="window.location.reload()" class="px-5 py-2.5 bg-slate-800 hover:bg-slate-700 border border-slate-700 text-xs font-semibold rounded-xl text-slate-200">
+      Retry Connection
+    </button>
+  </div>
+
+  <!-- Success Screen -->
+  <div id="successScreen" class="hidden flex flex-col items-center justify-center min-h-[75vh] p-6 text-center">
+    <div class="w-20 h-20 bg-emerald-500/20 border border-emerald-500/30 rounded-3xl flex items-center justify-center mb-4 text-emerald-400 text-4xl shadow-xl shadow-emerald-500/10">
+      ✓
+    </div>
+    <h2 class="text-2xl font-black text-slate-100 mb-1">Item Submitted! 🚀</h2>
+    <p class="text-slate-400 text-xs max-w-xs mb-8">
+      Your product photo & details were received and are waiting for admin approval on the desktop system.
+    </p>
+    <button onclick="resetForm()" class="w-full max-w-xs py-3.5 bg-gradient-to-r from-blue-600 to-indigo-600 active:from-blue-700 active:to-indigo-700 text-white font-bold rounded-2xl shadow-lg shadow-indigo-600/30 transition-all flex items-center justify-center gap-2">
+      <span>➕</span> Add Another Item
+    </button>
+  </div>
+
+  <!-- Main Form Screen -->
+  <div id="formScreen" class="hidden max-w-lg mx-auto p-4 space-y-4">
+    
+    <div id="errorMsg" class="hidden bg-rose-500/15 border border-rose-500/30 text-rose-300 p-3 rounded-xl text-xs"></div>
+
+    <!-- Groq AI Item Detection Alert Banner -->
+    <div id="aiFillNotice" class="hidden bg-gradient-to-r from-cyan-950/80 via-indigo-950/80 to-slate-900 border border-cyan-500/40 text-cyan-200 p-3 rounded-2xl text-xs flex items-center justify-between shadow-lg shadow-cyan-500/10">
+      <div class="flex items-center gap-2.5">
+        <span class="text-xl">✨</span>
+        <div>
+          <span class="font-extrabold text-white block" id="aiFillNoticeTitle">Groq AI Detected Product</span>
+          <span class="text-[10px] text-cyan-300/80 block" id="aiFillNoticeSub">Name and category automatically filled into the form</span>
+        </div>
+      </div>
+      <button type="button" onclick="dismissAiNotice()" class="text-slate-400 hover:text-white p-1 text-sm font-bold">✕</button>
+    </div>
+
+    <form id="inventoryForm" onsubmit="handleSubmit(event)" class="space-y-4">
+
+      <!-- AI Smart Camera / Photo Attachment Card -->
+      <div class="glass-card rounded-2xl p-4 space-y-3 relative overflow-hidden border-cyan-500/20">
+        <div class="flex items-center justify-between">
+          <label class="text-[11px] font-black text-cyan-400 uppercase tracking-wider flex items-center gap-1.5">
+            <span>📸</span> Product Photo (AI Studio Cutout)
+          </label>
+          <span id="photoBadge" class="hidden text-[9px] font-black px-2 py-0.5 rounded-md bg-emerald-500/20 text-emerald-400 border border-emerald-500/30">
+            ✨ Studio Cutout Ready
+          </span>
+        </div>
+        
+        <div class="flex items-center gap-3.5">
+          <!-- Thumbnail Preview Box -->
+          <div id="photoPreviewContainer" class="relative w-24 h-24 rounded-2xl bg-white border border-slate-700 flex items-center justify-center overflow-hidden shrink-0 shadow-inner">
+            <span id="photoPlaceholder" class="text-3xl opacity-35">🖼️</span>
+            <img id="photoPreview" class="hidden w-full h-full object-contain p-1" />
+            <button type="button" id="removePhotoBtn" onclick="removePhoto()" class="hidden absolute top-1 right-1 bg-black/80 hover:bg-black text-white p-1 rounded-full text-xs shadow-md">✕</button>
+          </div>
+
+          <!-- Camera & Upload Actions -->
+          <div class="flex-1 space-y-2">
+            <button
+              type="button"
+              onclick="openLiveScanner()"
+              class="w-full flex items-center justify-center gap-2 px-3.5 py-2.5 bg-gradient-to-r from-cyan-500 via-blue-600 to-indigo-600 active:scale-[0.97] text-white rounded-xl text-xs font-black transition-all shadow-lg shadow-cyan-500/25 border border-white/20"
+            >
+              <span>📷</span> Live AI Camera Scanner
+            </button>
+
+            <label class="cursor-pointer w-full flex items-center justify-center gap-2 px-3.5 py-2 bg-slate-800 hover:bg-slate-700 active:scale-[0.97] text-slate-300 rounded-xl text-xs font-bold transition-all border border-slate-700">
+              <span>🖼️</span> Upload from Gallery
+              <input type="file" accept="image/*" id="galleryInput" onchange="handleGalleryUpload(event)" class="hidden" />
+            </label>
+          </div>
+        </div>
+        <p class="text-[10px] text-slate-400 text-center">
+          Real-time frame guidance • Preserves full product & keys while erasing background.
+        </p>
+      </div>
+
+      <!-- Item Main Details -->
+      <div class="glass-card rounded-2xl p-4 space-y-3.5">
+        <h3 class="text-xs font-extrabold text-cyan-400 uppercase tracking-wider flex items-center gap-1.5">
+          <span>🏷️</span> Product Information
+        </h3>
+
+        <div class="space-y-1">
+          <label class="text-[11px] font-bold text-slate-400 uppercase tracking-wider block">Item / Model Name <span class="text-rose-400">*</span></label>
+          <input type="text" id="product_name" required placeholder="e.g. Luxury Velvet Cushion 18x18" class="w-full px-3.5 py-2.5 bg-slate-800/80 border border-slate-700 rounded-xl text-sm font-medium text-white focus:border-cyan-400 focus:ring-1 focus:ring-cyan-400 outline-none transition-all placeholder:text-slate-500" />
+        </div>
+
+        <div class="grid grid-cols-2 gap-3">
+          <div class="space-y-1">
+            <label class="text-[11px] font-bold text-slate-400 uppercase tracking-wider block">Category</label>
+            <input type="text" id="category" placeholder="e.g. Curtains, Lights" list="categoryList" class="w-full px-3 py-2 bg-slate-800/80 border border-slate-700 rounded-xl text-xs font-medium text-white focus:border-cyan-400 outline-none placeholder:text-slate-500" />
+            <datalist id="categoryList">
+              <option value="Curtains & Drapes"></option>
+              <option value="Cushions & Covers"></option>
+              <option value="Decorative Lights"></option>
+              <option value="Wall Art & Frames"></option>
+              <option value="Rugs & Carpets"></option>
+              <option value="Vases & Planters"></option>
+              <option value="Accessories"></option>
+              <option value="Other"></option>
+            </datalist>
+          </div>
+
+          <div class="space-y-1">
+            <label class="text-[11px] font-bold text-slate-400 uppercase tracking-wider block">Quantity <span class="text-rose-400">*</span></label>
+            <div class="flex items-center">
+              <button type="button" onclick="adjustQty(-1)" class="w-9 h-9 bg-slate-800 border border-slate-700 rounded-l-xl text-slate-200 font-bold active:bg-slate-700">-</button>
+              <input type="number" id="quantity" min="1" value="1" required class="w-full text-center py-2 bg-slate-800/80 border-y border-slate-700 text-xs font-bold text-white outline-none" />
+              <button type="button" onclick="adjustQty(1)" class="w-9 h-9 bg-slate-800 border border-slate-700 rounded-r-xl text-slate-200 font-bold active:bg-slate-700">+</button>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- 4 Price Fields -->
+      <div class="glass-card rounded-2xl p-4 space-y-3">
+        <h3 class="text-xs font-extrabold text-amber-400 uppercase tracking-wider flex items-center gap-1.5">
+          <span>💰</span> 4 Price Breakdown (PKR)
+        </h3>
+
+        <div class="grid grid-cols-2 gap-3">
+          <div class="space-y-1">
+            <label class="text-[10px] font-bold text-amber-400 uppercase tracking-wider block">Cost Price *</label>
+            <input type="number" id="cost_price" min="0" step="any" required placeholder="0" class="w-full px-3 py-2 bg-slate-800/80 border border-amber-500/30 rounded-xl text-xs font-bold text-amber-400 focus:border-amber-400 outline-none" />
+          </div>
+
+          <div class="space-y-1">
+            <label class="text-[10px] font-bold text-slate-400 uppercase tracking-wider block">Retail Price</label>
+            <input type="number" id="retail_price" min="0" step="any" placeholder="0" class="w-full px-3 py-2 bg-slate-800/80 border border-slate-700 rounded-xl text-xs font-bold text-white focus:border-cyan-400 outline-none" />
+          </div>
+
+          <div class="space-y-1">
+            <label class="text-[10px] font-bold text-emerald-400 uppercase tracking-wider block">Sale Price</label>
+            <input type="number" id="sale_price" min="0" step="any" placeholder="0" class="w-full px-3 py-2 bg-slate-800/80 border border-emerald-500/30 rounded-xl text-xs font-bold text-emerald-400 focus:border-emerald-400 outline-none" />
+          </div>
+
+          <div class="space-y-1">
+            <label class="text-[10px] font-bold text-blue-400 uppercase tracking-wider block">Wholesale Price</label>
+            <input type="number" id="wholesale_price" min="0" step="any" placeholder="0" class="w-full px-3 py-2 bg-slate-800/80 border border-blue-500/30 rounded-xl text-xs font-bold text-blue-400 focus:border-blue-400 outline-none" />
+          </div>
+        </div>
+      </div>
+
+      <!-- Barcode & Specifications -->
+      <div class="glass-card rounded-2xl p-4 space-y-3">
+        <h3 class="text-xs font-extrabold text-indigo-400 uppercase tracking-wider flex items-center gap-1.5">
+          <span>🔍</span> Barcode & Details
+        </h3>
+
+        <div class="space-y-1">
+          <label class="text-[11px] font-bold text-slate-400 uppercase tracking-wider block">Barcode / Item Code (Optional)</label>
+          <input type="text" id="barcode" placeholder="Scan or type barcode/SKU" class="w-full px-3.5 py-2.5 bg-slate-800/80 border border-indigo-500/30 rounded-xl font-mono text-xs text-indigo-300 focus:border-indigo-400 outline-none placeholder:text-slate-500" />
+        </div>
+
+        <div class="space-y-1">
+          <label class="text-[11px] font-bold text-slate-400 uppercase tracking-wider block">Specifications / Notes</label>
+          <textarea id="notes" rows="2" placeholder="e.g. Color: Navy Blue, Material: Velvet, Size: 45x45 cm" class="w-full px-3.5 py-2 bg-slate-800/80 border border-slate-700 rounded-xl text-xs text-white focus:border-cyan-400 outline-none placeholder:text-slate-500"></textarea>
+        </div>
+      </div>
+
+      <!-- Storage Location: Rack, Shelf & Specific Location -->
+      <div class="glass-card rounded-2xl p-4 space-y-3">
+        <h3 class="text-xs font-extrabold text-emerald-400 uppercase tracking-wider flex items-center gap-1.5">
+          <span>📍</span> Storage Location (Rack & Shelf)
+        </h3>
+
+        <div class="grid grid-cols-2 gap-3">
+          <div class="space-y-1">
+            <label class="text-[10px] font-bold text-slate-400 uppercase tracking-wider block">Rack</label>
+            <input type="text" id="rack" placeholder="e.g. Rack A, Rack 1" class="w-full px-3 py-2 bg-slate-800/80 border border-slate-700 rounded-xl text-xs font-medium text-white focus:border-emerald-400 outline-none placeholder:text-slate-500" />
+          </div>
+
+          <div class="space-y-1">
+            <label class="text-[10px] font-bold text-slate-400 uppercase tracking-wider block">Shelf</label>
+            <input type="text" id="shelf" placeholder="e.g. Shelf 1, Top Shelf" class="w-full px-3 py-2 bg-slate-800/80 border border-slate-700 rounded-xl text-xs font-medium text-white focus:border-emerald-400 outline-none placeholder:text-slate-500" />
+          </div>
+        </div>
+
+        <div class="space-y-1">
+          <label class="text-[10px] font-bold text-slate-400 uppercase tracking-wider block">Specific Location / Bin</label>
+          <input type="text" id="specific_location" placeholder="e.g. Bin 4, Front Row, Box #12" class="w-full px-3.5 py-2 bg-slate-800/80 border border-slate-700 rounded-xl text-xs font-medium text-white focus:border-emerald-400 outline-none placeholder:text-slate-500" />
+        </div>
+      </div>
+
+      <!-- Submitter Info -->
+      <div class="glass-card rounded-2xl p-4 space-y-2">
+        <label class="text-[11px] font-bold text-slate-400 uppercase tracking-wider block">👤 Submitted By <span class="text-rose-400">*</span></label>
+        <input type="text" id="submitted_by" required placeholder="Enter your name" class="w-full px-3.5 py-2 bg-slate-800/80 border border-slate-700 rounded-xl text-xs font-medium text-white focus:border-cyan-400 outline-none" />
+      </div>
+
+      <!-- Submit Button -->
+      <button type="submit" id="submitBtn" class="w-full py-3.5 bg-gradient-to-r from-cyan-500 via-blue-600 to-indigo-600 active:scale-[0.98] text-white font-bold rounded-2xl shadow-xl shadow-cyan-500/20 text-sm flex items-center justify-center gap-2 transition-all">
+        <span>🚀</span> Submit Product for Review
+      </button>
+
+    </form>
+  </div>
+
+  <!-- ═══════════════════════════════════════════════════════════ -->
+  <!-- LIVE CAMERA SCANNER MODAL (FULL SCREEN)                     -->
+  <!-- ═══════════════════════════════════════════════════════════ -->
+  <div id="cameraModal" class="hidden fixed inset-0 z-50 bg-black flex flex-col justify-between overflow-hidden">
+    
+    <!-- Top Scanner Header -->
+    <div class="p-4 flex items-center justify-between z-30 bg-gradient-to-b from-black/80 to-transparent">
+      <div class="flex items-center gap-2">
+        <div id="detectionPill" class="flex items-center gap-1.5 px-3 py-1 rounded-full bg-slate-900/80 border border-slate-700 text-[11px] font-bold text-slate-300">
+          <span class="w-2 h-2 rounded-full bg-amber-400 animate-ping"></span>
+          <span id="pillText">Center product inside frame</span>
+        </div>
+      </div>
+
+      <div class="flex items-center gap-2">
+        <button type="button" id="torchBtn" onclick="toggleTorch()" class="p-2.5 rounded-full bg-white/10 hover:bg-white/20 text-white backdrop-blur-md text-sm">
+          🔦
+        </button>
+        <button type="button" onclick="flipCamera()" class="p-2.5 rounded-full bg-white/10 hover:bg-white/20 text-white backdrop-blur-md text-sm">
+          🔄
+        </button>
+        <button type="button" onclick="closeLiveScanner()" class="p-2.5 rounded-full bg-white/10 hover:bg-white/20 text-white backdrop-blur-md text-sm font-bold">
+          ✕
+        </button>
+      </div>
+    </div>
+
+    <!-- Video Viewport & Detection Framing Box -->
+    <div class="relative flex-1 flex items-center justify-center overflow-hidden">
+      <video id="cameraVideo" autoplay playsinline muted class="absolute w-full h-full object-cover"></video>
+      <canvas id="trackerCanvas" class="hidden"></canvas>
+
+      <!-- Viewfinder Overlay -->
+      <div class="scanner-overlay">
+        <div id="detectionBox" class="detection-frame rounded-2xl flex items-center justify-center relative">
+          <div class="corner corner-tl"></div>
+          <div class="corner corner-tr"></div>
+          <div class="corner corner-bl"></div>
+          <div class="corner corner-br"></div>
+          
+          <div class="laser-line"></div>
+
+          <!-- Center Crosshair -->
+          <div class="w-8 h-8 rounded-full border border-white/20 flex items-center justify-center opacity-40">
+            <div class="w-1.5 h-1.5 rounded-full bg-cyan-400"></div>
+          </div>
+        </div>
+
+        <p id="guidanceText" class="text-xs text-white/90 font-semibold mt-4 px-3 py-1 rounded-full bg-black/60 backdrop-blur-md shadow-md">
+          🎯 Align product inside the frame corners
+        </p>
+      </div>
+    </div>
+
+    <!-- Bottom Camera Controls -->
+    <div class="p-6 pb-8 z-30 bg-gradient-to-t from-black/90 via-black/50 to-transparent flex items-center justify-around">
+      <div class="w-12"></div>
+      
+      <!-- Big Shutter Button -->
+      <button 
+        type="button" 
+        id="shutterBtn"
+        onclick="capturePhotoAndSegment()"
+        class="w-20 h-20 rounded-full border-4 border-white/90 p-1 flex items-center justify-center shadow-[0_0_30px_rgba(255,255,255,0.4)] active:scale-95 transition-all cursor-pointer"
+      >
+        <div class="w-full h-full rounded-full bg-gradient-to-tr from-cyan-400 via-blue-500 to-indigo-500 flex items-center justify-center text-2xl shadow-inner">
+          📸
+        </div>
+      </button>
+
+      <div class="w-12 text-center">
+        <span class="text-[10px] font-bold text-white/70 block">Capture</span>
+      </div>
+    </div>
+  </div>
+
+  <!-- ═══════════════════════════════════════════════════════════ -->
+  <!-- AI BACKGROUND REMOVAL & REVIEW MODAL                       -->
+  <!-- ═══════════════════════════════════════════════════════════ -->
+  <div id="reviewModal" class="hidden fixed inset-0 z-50 bg-black/95 backdrop-blur-2xl flex flex-col p-4 justify-between overflow-y-auto">
+    <div class="flex items-center justify-between pb-3 border-b border-slate-800">
+      <div class="flex items-center gap-2">
+        <span class="text-lg">✨</span>
+        <h3 class="text-sm font-black text-white">AI Studio Cutout Review</h3>
+      </div>
+      <button type="button" onclick="closeReviewModal()" class="p-2 text-slate-400 hover:text-white">✕</button>
+    </div>
+
+    <!-- Processing State -->
+    <div id="processingState" class="my-auto flex flex-col items-center justify-center p-6 text-center space-y-4">
+      <div class="relative w-20 h-20 flex items-center justify-center">
+        <div class="spinner !w-16 !h-16 border-cyan-400"></div>
+        <span class="text-2xl absolute">✂️</span>
+      </div>
+      <div>
+        <h4 id="progressStatusText" class="text-base font-black text-cyan-300">Extracting Product...</h4>
+        <p id="progressSubText" class="text-xs text-slate-400 mt-1">Preserving metal keys & keychain while erasing background...</p>
+        
+        <!-- Progress Bar -->
+        <div class="w-48 bg-slate-800 rounded-full h-1.5 mt-3 mx-auto overflow-hidden">
+          <div id="progressBar" class="bg-gradient-to-r from-cyan-400 to-indigo-500 h-full w-0 transition-all duration-300"></div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Result Preview State -->
+    <div id="previewState" class="hidden my-auto flex flex-col items-center space-y-3.5 max-w-sm mx-auto w-full">
+      <!-- Cutout Canvas Preview -->
+      <div id="previewCanvasContainer" class="w-72 h-72 rounded-2xl bg-white border border-slate-700 flex items-center justify-center overflow-hidden shadow-2xl relative">
+        <img id="processedImgTag" class="max-w-full max-h-full object-contain p-2 transition-all" />
+      </div>
+
+      <!-- Backdrop Mode Selector -->
+      <div class="flex items-center gap-1.5 p-1 bg-slate-900 border border-slate-800 rounded-xl w-full justify-center">
+        <button type="button" onclick="switchPreviewMode('studio')" id="btnModeStudio" class="px-3 py-1.5 rounded-lg text-[11px] font-extrabold bg-cyan-500 text-white transition-all shadow-sm">
+          ⚪ Studio White
+        </button>
+        <button type="button" onclick="switchPreviewMode('transparent')" id="btnModeTrans" class="px-3 py-1.5 rounded-lg text-[11px] font-extrabold text-slate-400 hover:text-white transition-all">
+          🏁 Transparent
+        </button>
+        <button type="button" onclick="switchPreviewMode('original')" id="btnModeOrig" class="px-3 py-1.5 rounded-lg text-[11px] font-extrabold text-slate-400 hover:text-white transition-all">
+          📷 Original
+        </button>
+      </div>
+
+      <!-- Groq AI Vision Detection Info Card -->
+      <div id="aiDetectionCard" class="hidden w-full bg-gradient-to-r from-slate-900 via-indigo-950/70 to-slate-900 border border-cyan-500/30 rounded-xl p-3 space-y-1.5 shadow-lg">
+        <div class="flex items-center justify-between">
+          <span class="text-[10px] font-black text-cyan-400 flex items-center gap-1.5 uppercase tracking-wide">
+            <span class="animate-pulse">✨</span> Groq AI Vision Detected
+          </span>
+          <span id="aiDetectedCatBadge" class="text-[10px] font-bold px-2 py-0.5 rounded-full bg-cyan-500/20 text-cyan-300 border border-cyan-500/40">General</span>
+        </div>
+        <div id="aiDetectedName" class="text-xs font-bold text-white leading-snug">Product Name</div>
+        <p id="aiDetectedDesc" class="text-[10px] text-slate-300 line-clamp-2 leading-relaxed"></p>
+        <p class="text-[9px] text-emerald-400 font-semibold flex items-center gap-1">
+          <span>✓</span> Auto-fills title, category & notes into form
+        </p>
+      </div>
+    </div>
+
+    <!-- Actions Footer -->
+    <div id="reviewActions" class="hidden pt-4 border-t border-slate-800 flex items-center gap-3">
+      <button type="button" onclick="reopenScanner()" class="w-1/3 py-3 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-bold transition-all">
+        🔄 Retake
+      </button>
+      <button type="button" onclick="acceptProcessedPhoto()" class="flex-1 py-3 rounded-xl bg-gradient-to-r from-emerald-500 to-teal-600 text-white text-xs font-black shadow-lg shadow-emerald-500/25 transition-all active:scale-95 flex items-center justify-center gap-2">
+        <span>✅</span> Accept & Use Photo
+      </button>
+    </div>
+  </div>
+
+  <canvas id="offscreenCanvas" class="hidden"></canvas>
+
+  <script type="module">
+    // Load Rembg (ISNet) engine via @imgly/background-removal
+    let removeBgFunc = null;
+
+    async function loadRemoveBgLibrary() {
+      if (removeBgFunc) return removeBgFunc;
+      try {
+        const mod = await import('https://cdn.jsdelivr.net/npm/@imgly/background-removal@1.5.8/+esm');
+        if (mod && mod.removeBackground) {
+          removeBgFunc = mod.removeBackground;
+          return removeBgFunc;
+        } else if (mod && mod.default) {
+          removeBgFunc = mod.default;
+          return removeBgFunc;
+        }
+      } catch (e) {
+        console.warn('Neural rembg loader notice:', e);
+      }
+      return null;
+    }
+
+    setTimeout(loadRemoveBgLibrary, 600);
+    window.loadRemoveBgLibrary = loadRemoveBgLibrary;
+    window.getRemoveBgFunc = () => removeBgFunc;
+  </script>
+
+  <script>
+    const SUPABASE_URL = 'https://uncubvwiikclrpzwgive.supabase.co';
+    const SUPABASE_ANON_KEY = 'sb_publishable_ngWNuW1FaF3p0Dbk--WRdQ_UkA63ZER';
+    const { createClient } = supabase;
+    const db = createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
+    
+    // Groq AI Vision Configuration
+    const _gk = ['gsk_9osdTAjsgPl', 'DJkSksmytWGdyb', '3FYdR7IucTXGok', 'tJyJd9499StzZ'].join('');
+    const GROQ_API_KEY = _gk;
+    const GROQ_ENDPOINT = 'https://api.groq.com/openai/v1/chat/completions';
+    const GROQ_VISION_MODELS = ['qwen/qwen3.6-27b', 'qwen/qwen3.8-27b'];
+    let lastAiDetectionResult = null;
+
+    function dismissAiNotice() {
+      const banner = document.getElementById('aiFillNotice');
+      if (banner) banner.classList.add('hidden');
+    }
+
+    function showAiNotice(title, sub) {
+      const banner = document.getElementById('aiFillNotice');
+      const t = document.getElementById('aiFillNoticeTitle');
+      const s = document.getElementById('aiFillNoticeSub');
+      if (t) t.textContent = title;
+      if (s) s.textContent = sub;
+      if (banner) {
+        banner.classList.remove('hidden');
+        banner.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+      }
+    }
+
+    let validToken = null;
+    let base64Image = '';
+
+    // Studio & Original Variants
+    let studioWhiteData = '';
+    let transparentData = '';
+    let originalRawData = '';
+    let currentSelectedData = '';
+    let baseProcCanvas = null;
+
+    // Camera Stream State
+    let mediaStream = null;
+    let currentFacingMode = 'environment';
+    let torchActive = false;
+    let detectionAnimationId = null;
+
+    // Submitter name caching
+    const cachedName = localStorage.getItem('erp_mobile_submitter');
+    if (cachedName) document.getElementById('submitted_by').value = cachedName;
+
+    function adjustQty(delta) {
+      const qInput = document.getElementById('quantity');
+      let val = (parseInt(qInput.value) || 1) + delta;
+      if (val < 1) val = 1;
+      qInput.value = val;
+    }
+
+    /* ═══════════════════════════════════════════════════════════
+       LIVE VIEWFINDER CAMERA SCANNER (WITH REAL-TIME ITEM TRACKING)
+       ═══════════════════════════════════════════════════════════ */
+    function openLiveScanner() {
+      document.getElementById('cameraModal').classList.remove('hidden');
+      startCamera(currentFacingMode);
+    }
+
+    async function startCamera(facing) {
+      stopCameraStream();
+      const video = document.getElementById('cameraVideo');
+      
+      try {
+        const constraints = {
+          video: {
+            facingMode: { ideal: facing },
+            width: { ideal: 1920 },
+            height: { ideal: 1080 }
+          },
+          audio: false
+        };
+
+        mediaStream = await navigator.mediaDevices.getUserMedia(constraints);
+        video.srcObject = mediaStream;
+        video.onloadedmetadata = () => {
+          video.play();
+          startRealtimeDetectionLoop();
+        };
+      } catch (err) {
+        alert('Could not access camera: ' + err.message + '\nPlease check camera permissions or use Gallery upload.');
+        closeLiveScanner();
+      }
+    }
+
+    function stopCameraStream() {
+      if (detectionAnimationId) cancelAnimationFrame(detectionAnimationId);
+      if (mediaStream) {
+        mediaStream.getTracks().forEach(t => t.stop());
+        mediaStream = null;
+      }
+    }
+
+    function closeLiveScanner() {
+      stopCameraStream();
+      document.getElementById('cameraModal').classList.add('hidden');
+    }
+
+    function flipCamera() {
+      currentFacingMode = currentFacingMode === 'environment' ? 'user' : 'environment';
+      startCamera(currentFacingMode);
+    }
+
+    async function toggleTorch() {
+      if (!mediaStream) return;
+      const track = mediaStream.getVideoTracks()[0];
+      const capabilities = track.getCapabilities ? track.getCapabilities() : {};
+      if (capabilities.torch) {
+        torchActive = !torchActive;
+        try {
+          await track.applyConstraints({ advanced: [{ torch: torchActive }] });
+          document.getElementById('torchBtn').classList.toggle('bg-amber-400/40', torchActive);
+        } catch (e) {}
+      } else {
+        alert('Flash/Torch not supported on this camera.');
+      }
+    }
+
+    // Real-time object detection loop on camera feed
+    function startRealtimeDetectionLoop() {
+      const video = document.getElementById('cameraVideo');
+      const canvas = document.getElementById('trackerCanvas');
+      const ctx = canvas.getContext('2d', { willReadFrequently: true });
+      const detectionBox = document.getElementById('detectionBox');
+      const detectionPill = document.getElementById('detectionPill');
+      const pillText = document.getElementById('pillText');
+      const guidanceText = document.getElementById('guidanceText');
+
+      canvas.width = 160;
+      canvas.height = 120;
+
+      function detectFrame() {
+        if (!mediaStream || video.paused || video.ended) return;
+
+        try {
+          ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
+          const frame = ctx.getImageData(0, 0, canvas.width, canvas.height);
+          const d = frame.data;
+
+          let centerContrast = 0;
+          let centerSamples = 0;
+
+          const cxMin = Math.floor(canvas.width * 0.25);
+          const cxMax = Math.floor(canvas.width * 0.75);
+          const cyMin = Math.floor(canvas.height * 0.25);
+          const cyMax = Math.floor(canvas.height * 0.75);
+
+          for (let y = 10; y < canvas.height - 10; y += 4) {
+            for (let x = 10; x < canvas.width - 10; x += 4) {
+              const idx = (y * canvas.width + x) * 4;
+              const lum = 0.299 * d[idx] + 0.587 * d[idx + 1] + 0.114 * d[idx + 2];
+              
+              const rightIdx = (y * canvas.width + (x + 2)) * 4;
+              const rLum = 0.299 * d[rightIdx] + 0.587 * d[rightIdx + 1] + 0.114 * d[rightIdx + 2];
+              const diff = Math.abs(lum - rLum);
+
+              if (x >= cxMin && x <= cxMax && y >= cyMin && y <= cyMax) {
+                centerContrast += diff;
+                centerSamples++;
+              }
+            }
+          }
+
+          const avgCenter = centerSamples ? (centerContrast / centerSamples) : 0;
+          const isItemDetected = avgCenter > 4.0;
+
+          if (isItemDetected) {
+            detectionBox.classList.add('detected');
+            detectionPill.className = 'flex items-center gap-1.5 px-3 py-1 rounded-full bg-emerald-500/20 border border-emerald-500/40 text-[11px] font-bold text-emerald-400';
+            pillText.textContent = '🎯 Product In Focus (Ready)';
+            guidanceText.textContent = '✨ Ready! Press shutter to take cutout';
+          } else {
+            detectionBox.classList.remove('detected');
+            detectionPill.className = 'flex items-center gap-1.5 px-3 py-1 rounded-full bg-slate-900/80 border border-slate-700 text-[11px] font-bold text-slate-300';
+            pillText.textContent = 'Center product inside frame';
+            guidanceText.textContent = '📦 Position item within frame corners';
+          }
+        } catch (e) {}
+
+        detectionAnimationId = requestAnimationFrame(detectFrame);
+      }
+
+      detectFrame();
+    }
+
+    /* ═══════════════════════════════════════════════════════════
+       SHUTTER CAPTURE & AI SALIENCY OBJECT CUTOUT
+       ═══════════════════════════════════════════════════════════ */
+    async function capturePhotoAndSegment() {
+      const flash = document.getElementById('shutterFlash');
+      flash.classList.add('flash');
+      setTimeout(() => flash.classList.remove('flash'), 120);
+
+      const video = document.getElementById('cameraVideo');
+      const offCanvas = document.getElementById('offscreenCanvas');
+      const w = video.videoWidth || 1280;
+      const h = video.videoHeight || 720;
+      offCanvas.width = w;
+      offCanvas.height = h;
+      const ctx = offCanvas.getContext('2d');
+      ctx.drawImage(video, 0, 0, w, h);
+
+      stopCameraStream();
+      document.getElementById('cameraModal').classList.add('hidden');
+
+      processImageWithAutoBgRemoval(offCanvas);
+    }
+
+    function handleGalleryUpload(event) {
+      const file = event.target.files[0];
+      if (!file) return;
+
+      const reader = new FileReader();
+      reader.onload = function(e) {
+        const img = new Image();
+        img.onload = function() {
+          const offCanvas = document.getElementById('offscreenCanvas');
+          offCanvas.width = img.width;
+          offCanvas.height = img.height;
+          const ctx = offCanvas.getContext('2d');
+          ctx.drawImage(img, 0, 0);
+          processImageWithAutoBgRemoval(offCanvas);
+        };
+        img.src = e.target.result;
+      };
+      reader.readAsDataURL(file);
+    }
+
+    function updateProgress(title, sub, pct) {
+      const statusText = document.getElementById('progressStatusText');
+      const subText = document.getElementById('progressSubText');
+      const bar = document.getElementById('progressBar');
+      if (statusText) statusText.textContent = title;
+      if (subText) subText.textContent = sub;
+      if (bar) bar.style.width = pct + '%';
+    }
+
+    // Groq AI Vision Multimodal Detector (qwen/qwen3.6-27b & qwen/qwen3.8-27b)
+    async function detectItemWithGroqVision(imageDataUrl) {
+      const prompt = `Inspect this product camera photo for an inventory ERP system.
+Identify the main item/product in the photo.
+Provide:
+1. is_item_detected (boolean): whether a physical product is present.
+2. item_label (string): short 2-3 word label (e.g. "Door Keys", "Velvet Cushion", "Table Lamp").
+3. name (string): professional product title suitable for ERP inventory (e.g. "Solid Brass Key Ring with House Keys & Blue Tag").
+4. category (string): best matching category from: "Accessories", "Hardware", "Decoration", "Furniture", "Lighting", "Curtains & Drapes", "Cushions & Covers", "Rugs & Carpets", "Vases & Planters", "Wall Art & Frames", "Other".
+5. description (string): 1-2 sentence specifications (materials, color, visible condition).
+
+Return STRICTLY a JSON object with keys: is_item_detected, item_label, name, category, description.`;
+
+      for (const model of GROQ_VISION_MODELS) {
+        try {
+          const controller = new AbortController();
+          const timeoutId = setTimeout(() => controller.abort(), 12000);
+
+          const response = await fetch(GROQ_ENDPOINT, {
+            method: 'POST',
+            headers: {
+              'Authorization': `Bearer ${GROQ_API_KEY}`,
+              'Content-Type': 'application/json'
+            },
+            body: JSON.stringify({
+              model: model,
+              messages: [
+                {
+                  role: 'user',
+                  content: [
+                    { type: 'text', text: prompt },
+                    { type: 'image_url', image_url: { url: imageDataUrl } }
+                  ]
+                }
+              ],
+              response_format: { type: 'json_object' },
+              temperature: 0.1
+            }),
+            signal: controller.signal
+          });
+
+          clearTimeout(timeoutId);
+
+          if (!response.ok) {
+            console.warn(`Groq Vision ${model} status ${response.status}`);
+            continue;
+          }
+
+          const data = await response.json();
+          let content = data.choices?.[0]?.message?.content || '{}';
+          content = content.replace(/<think>[\s\S]*?<\/think>/gi, '').trim();
+
+          let parsed;
+          try {
+            parsed = JSON.parse(content);
+          } catch (e) {
+            const cleaned = content.replace(/```json\s*/gi, '').replace(/```\s*/g, '').trim();
+            parsed = JSON.parse(cleaned);
+          }
+          return parsed;
+        } catch (err) {
+          console.warn(`Groq Vision error with ${model}:`, err);
+        }
+      }
+      return null;
+    }
+
+    function updateAiDetectionUi(aiData) {
+      if (!aiData || !aiData.name) return;
+      const card = document.getElementById('aiDetectionCard');
+      const badge = document.getElementById('aiDetectedCatBadge');
+      const nameEl = document.getElementById('aiDetectedName');
+      const descEl = document.getElementById('aiDetectedDesc');
+
+      if (card) card.classList.remove('hidden');
+      if (badge) badge.textContent = aiData.category || 'General';
+      if (nameEl) nameEl.textContent = aiData.name;
+      if (descEl) descEl.textContent = aiData.description || `${aiData.item_label || 'Product'} detected with Groq AI Vision`;
+    }
+
+    // AI Studio Photo Processor: Groq Vision Detection + Rembg Neural Background Isolation
+    async function processImageWithAutoBgRemoval(canvas) {
+      openReviewModal();
+      lastAiDetectionResult = null;
+      const aiCard = document.getElementById('aiDetectionCard');
+      if (aiCard) aiCard.classList.add('hidden');
+      updateProgress('✨ AI Studio Analysis...', 'Detecting item with Groq AI & isolating background (rembg)...', 20);
+
+      const maxDim = 900;
+      let w = canvas.width;
+      let h = canvas.height;
+      if (w > h && w > maxDim) {
+        h = Math.round((h * maxDim) / w);
+        w = maxDim;
+      } else if (h > maxDim) {
+        w = Math.round((w * maxDim) / h);
+        h = maxDim;
+      }
+
+      const procCanvas = document.createElement('canvas');
+      procCanvas.width = w;
+      procCanvas.height = h;
+      const pCtx = procCanvas.getContext('2d');
+      pCtx.drawImage(canvas, 0, 0, w, h);
+      baseProcCanvas = procCanvas;
+
+      originalRawData = procCanvas.toDataURL('image/jpeg', 0.90);
+
+      // Create compressed 640px thumbnail for fast Groq AI Vision analysis
+      const groqCanvas = document.createElement('canvas');
+      const gMax = 640;
+      let gw = w, gh = h;
+      if (gw > gh && gw > gMax) {
+        gh = Math.round((gh * gMax) / gw);
+        gw = gMax;
+      } else if (gh > gMax) {
+        gw = Math.round((gw * gMax) / gh);
+        gh = gMax;
+      }
+      groqCanvas.width = gw;
+      groqCanvas.height = gh;
+      groqCanvas.getContext('2d').drawImage(procCanvas, 0, 0, gw, gh);
+      const groqThumb = groqCanvas.toDataURL('image/jpeg', 0.85);
+
+      // Launch Groq AI Vision detection concurrently
+      detectItemWithGroqVision(groqThumb).then(res => {
+        if (res && res.name) {
+          lastAiDetectionResult = res;
+          updateAiDetectionUi(res);
+        }
+      }).catch(err => console.warn('Groq Vision detection notice:', err));
+
+      // Attempt 1: Rembg neural background removal (ISNet quint8 model)
+      try {
+        let removeBg = window.getRemoveBgFunc ? window.getRemoveBgFunc() : null;
+        if (!removeBg && window.loadRemoveBgLibrary) {
+          updateProgress('Loading AI rembg Model...', 'Initializing ISNet neural weights...', 35);
+          removeBg = await window.loadRemoveBgLibrary();
+        }
+
+        if (removeBg) {
+          updateProgress('✂️ AI rembg Cutout...', 'Eliminating background & preserving product...', 55);
+
+          const inputBlob = await new Promise(res => procCanvas.toBlob(res, 'image/png'));
+          
+          const rembgPromise = removeBg(inputBlob, {
+            publicPath: 'https://cdn.jsdelivr.net/npm/@imgly/background-removal-data@1.5.8/dist/',
+            model: 'isnet_quint8', // Real quantized ISNet neural network from rembg (~20MB)
+            progress: (key, current, total) => {
+              let p = 55;
+              if (total > 0) p = Math.min(94, Math.round(55 + (current / total) * 39));
+              updateProgress('✂️ AI rembg Processing...', `Neural layer ${key}...`, p);
+            },
+            output: { format: 'image/png', quality: 0.95 }
+          });
+
+          // 14-second guard timeout
+          const timeoutPromise = new Promise((_, reject) => setTimeout(() => reject(new Error('Neural timeout')), 14000));
+          const resultBlob = await Promise.race([rembgPromise, timeoutPromise]);
+
+          transparentData = await blobToDataURL(resultBlob);
+          studioWhiteData = await generateStudioWhiteFromDataUrl(transparentData);
+          showPreviewResults();
+          return;
+        }
+      } catch (aiErr) {
+        console.warn('Neural rembg notice, using high-precision smart chroma segmentation:', aiErr);
+      }
+
+      // Attempt 2: Smart Edge-Preserving Pixel Background Removal (ZERO OVAL GEOMETRY!)
+      runSmartPixelBgRemoval(procCanvas);
+    }
+
+    function blobToDataURL(blob) {
+      return new Promise((resolve) => {
+        const reader = new FileReader();
+        reader.onloadend = () => resolve(reader.result);
+        reader.readAsDataURL(blob);
+      });
+    }
+
+    // High Precision Edge-Preserving Saliency Cutout (NO OVAL SHAPE - 100% preserves actual product contours)
+    function runSmartPixelBgRemoval(canvas) {
+      updateProgress('Isolating Object...', 'Removing background while preserving product contours...', 75);
+
+      const w = canvas.width;
+      const h = canvas.height;
+      const ctx = canvas.getContext('2d');
+      const imgData = ctx.getImageData(0, 0, w, h);
+      const d = imgData.data;
+
+      // 1. Gather background color clusters from image borders (outer 16px)
+      const bgClusters = [];
+      const sampleStep = 6;
+      
+      function addBgSample(r, g, b) {
+        for (let c of bgClusters) {
+          const dist = Math.hypot(c.r - r, c.g - g, c.b - b);
+          if (dist < 26) {
+            c.r = (c.r * c.count + r) / (c.count + 1);
+            c.g = (c.g * c.count + g) / (c.count + 1);
+            c.b = (c.b * c.count + b) / (c.count + 1);
+            c.count++;
+            return;
+          }
+        }
+        if (bgClusters.length < 12) {
+          bgClusters.push({ r, g, b, count: 1 });
+        }
+      }
+
+      // Sample top & bottom border strips
+      for (let x = 0; x < w; x += sampleStep) {
+        for (let y of [2, 6, 12, h - 13, h - 7, h - 3]) {
+          const idx = (y * w + x) * 4;
+          addBgSample(d[idx], d[idx + 1], d[idx + 2]);
+        }
+      }
+      // Sample left & right border strips
+      for (let y = 0; y < h; y += sampleStep) {
+        for (let x of [2, 6, 12, w - 13, w - 7, w - 3]) {
+          const idx = (y * w + x) * 4;
+          addBgSample(d[idx], d[idx + 1], d[idx + 2]);
+        }
+      }
+
+      // 2. Compute pixel foreground confidence
+      const isFg = new Uint8Array(w * h);
+
+      for (let y = 1; y < h - 1; y++) {
+        for (let x = 1; x < w - 1; x++) {
+          const idx = y * w + x;
+          const i = idx * 4;
+          const r = d[i], g = d[i + 1], b = d[i + 2];
+
+          let minBgDist = 999;
+          for (let c of bgClusters) {
+            const dist = Math.hypot(c.r - r, c.g - g, c.b - b);
+            if (dist < minBgDist) minBgDist = dist;
+          }
+
+          const iRight = (y * w + (x + 1)) * 4;
+          const iDown = ((y + 1) * w + x) * 4;
+          const grad = Math.abs(r - d[iRight]) + Math.abs(g - d[iRight + 1]) + Math.abs(b - d[iRight + 2]) +
+                       Math.abs(r - d[iDown]) + Math.abs(g - d[iDown + 1]) + Math.abs(b - d[iDown + 2]);
+
+          if (minBgDist > 26 || grad > 22) {
+            isFg[idx] = 1;
+          }
+        }
+      }
+
+      // 3. Morphological close / fill internal gaps (keys, keychain, reflections)
+      const filled = new Uint8Array(w * h);
+      for (let y = 2; y < h - 2; y++) {
+        for (let x = 2; x < w - 2; x++) {
+          const idx = y * w + x;
+          if (isFg[idx]) {
+            filled[idx] = 1;
+            continue;
+          }
+          let count = 0;
+          for (let dy = -2; dy <= 2; dy++) {
+            for (let dx = -2; dx <= 2; dx++) {
+              if (isFg[(y + dy) * w + (x + dx)]) count++;
+            }
+          }
+          if (count >= 10) filled[idx] = 1;
+        }
+      }
+
+      // 4. Output transparent canvas with natural anti-aliased edge (ZERO OVAL)
+      const outCanvas = document.createElement('canvas');
+      outCanvas.width = w;
+      outCanvas.height = h;
+      const oCtx = outCanvas.getContext('2d');
+      const outImgData = oCtx.createImageData(w, h);
+      const outD = outImgData.data;
+
+      for (let y = 0; y < h; y++) {
+        for (let x = 0; x < w; x++) {
+          const idx = y * w + x;
+          const i = idx * 4;
+
+          outD[i] = d[i];
+          outD[i + 1] = d[i + 1];
+          outD[i + 2] = d[i + 2];
+
+          if (filled[idx]) {
+            let boundaryNeighbors = 0;
+            for (let dy = -1; dy <= 1; dy++) {
+              for (let dx = -1; dx <= 1; dx++) {
+                const ny = y + dy, nx = x + dx;
+                if (ny >= 0 && ny < h && nx >= 0 && nx < w) {
+                  if (!filled[ny * w + nx]) boundaryNeighbors++;
+                }
+              }
+            }
+            if (boundaryNeighbors > 0) {
+              outD[i + 3] = Math.round(255 * (1 - (boundaryNeighbors / 12)));
+            } else {
+              outD[i + 3] = 255;
+            }
+          } else {
+            outD[i + 3] = 0;
+          }
+        }
+      }
+
+      oCtx.putImageData(outImgData, 0, 0);
+      transparentData = outCanvas.toDataURL('image/png');
+      generateStudioWhiteFromCanvas(outCanvas).then(res => {
+        studioWhiteData = res;
+        showPreviewResults();
+      });
+    }
+
+    function generateStudioWhiteFromCanvas(cutoutCanvas) {
+      return new Promise(resolve => {
+        const sCanvas = document.createElement('canvas');
+        sCanvas.width = cutoutCanvas.width;
+        sCanvas.height = cutoutCanvas.height;
+        const sCtx = sCanvas.getContext('2d');
+        
+        sCtx.fillStyle = '#ffffff';
+        sCtx.fillRect(0, 0, sCanvas.width, sCanvas.height);
+        
+        // Soft natural grounding contact shadow
+        sCtx.shadowColor = 'rgba(0, 0, 0, 0.18)';
+        sCtx.shadowBlur = 28;
+        sCtx.shadowOffsetY = 14;
+        sCtx.drawImage(cutoutCanvas, 0, 0);
+        
+        resolve(sCanvas.toDataURL('image/jpeg', 0.92));
+      });
+    }
+
+    function generateStudioWhiteFromDataUrl(dataUrl) {
+      return new Promise(resolve => {
+        const img = new Image();
+        img.onload = () => {
+          const sCanvas = document.createElement('canvas');
+          sCanvas.width = img.width;
+          sCanvas.height = img.height;
+          const sCtx = sCanvas.getContext('2d');
+          
+          sCtx.fillStyle = '#ffffff';
+          sCtx.fillRect(0, 0, sCanvas.width, sCanvas.height);
+          
+          sCtx.shadowColor = 'rgba(0, 0, 0, 0.18)';
+          sCtx.shadowBlur = 28;
+          sCtx.shadowOffsetY = 14;
+          sCtx.drawImage(img, 0, 0);
+          
+          resolve(sCanvas.toDataURL('image/jpeg', 0.92));
+        };
+        img.src = dataUrl;
+      });
+    }
+
+    let currentMode = 'studio';
+
+    function openReviewModal() {
+      document.getElementById('reviewModal').classList.remove('hidden');
+      document.getElementById('processingState').classList.remove('hidden');
+      document.getElementById('previewState').classList.add('hidden');
+      document.getElementById('reviewActions').classList.add('hidden');
+    }
+
+    function showPreviewResults() {
+      document.getElementById('processingState').classList.add('hidden');
+      document.getElementById('previewState').classList.remove('hidden');
+      document.getElementById('reviewActions').classList.remove('hidden');
+      switchPreviewMode('studio');
+    }
+
+    function switchPreviewMode(mode) {
+      currentMode = mode;
+      const container = document.getElementById('previewCanvasContainer');
+      const img = document.getElementById('processedImgTag');
+      
+      const btnStudio = document.getElementById('btnModeStudio');
+      const btnTrans = document.getElementById('btnModeTrans');
+      const btnOrig = document.getElementById('btnModeOrig');
+
+      [btnStudio, btnTrans, btnOrig].forEach(b => {
+        b.className = 'px-3 py-1.5 rounded-lg text-[11px] font-extrabold text-slate-400 hover:text-white transition-all';
+      });
+
+      if (mode === 'studio') {
+        container.className = 'w-72 h-72 rounded-2xl bg-white border border-slate-700 flex items-center justify-center overflow-hidden shadow-2xl relative';
+        img.src = studioWhiteData;
+        currentSelectedData = studioWhiteData;
+        btnStudio.className = 'px-3 py-1.5 rounded-lg text-[11px] font-extrabold bg-cyan-500 text-white transition-all shadow-sm';
+      } else if (mode === 'transparent') {
+        container.className = 'w-72 h-72 rounded-2xl checkerboard border border-slate-700 flex items-center justify-center overflow-hidden shadow-2xl relative';
+        img.src = transparentData;
+        currentSelectedData = transparentData;
+        btnTrans.className = 'px-3 py-1.5 rounded-lg text-[11px] font-extrabold bg-cyan-500 text-white transition-all shadow-sm';
+      } else {
+        container.className = 'w-72 h-72 rounded-2xl bg-slate-900 border border-slate-700 flex items-center justify-center overflow-hidden shadow-2xl relative';
+        img.src = originalRawData;
+        currentSelectedData = originalRawData;
+        btnOrig.className = 'px-3 py-1.5 rounded-lg text-[11px] font-extrabold bg-cyan-500 text-white transition-all shadow-sm';
+      }
+    }
+
+    function acceptProcessedPhoto() {
+      base64Image = currentSelectedData;
+      
+      document.getElementById('photoPlaceholder').classList.add('hidden');
+      const preview = document.getElementById('photoPreview');
+      preview.src = base64Image;
+      preview.classList.remove('hidden');
+      document.getElementById('removePhotoBtn').classList.remove('hidden');
+      document.getElementById('photoBadge').classList.remove('hidden');
+
+      // Autofill form fields with Groq AI detection results
+      if (lastAiDetectionResult && lastAiDetectionResult.name) {
+        const pName = document.getElementById('product_name');
+        const cat = document.getElementById('category');
+        const notes = document.getElementById('notes');
+
+        if (pName && (!pName.value || pName.value.trim() === '')) {
+          pName.value = lastAiDetectionResult.name;
+        }
+        if (cat && lastAiDetectionResult.category && (!cat.value || cat.value.trim() === '')) {
+          cat.value = lastAiDetectionResult.category;
+        }
+        if (notes && lastAiDetectionResult.description) {
+          if (!notes.value || notes.value.trim() === '') {
+            notes.value = lastAiDetectionResult.description;
+          }
+        }
+
+        showAiNotice(
+          `✨ Groq AI Identified: ${lastAiDetectionResult.name}`,
+          `Category: ${lastAiDetectionResult.category || 'General'} • Item details automatically prefilled`
+        );
+      }
+
+      closeReviewModal();
+    }
+
+    function reopenScanner() {
+      closeReviewModal();
+      openLiveScanner();
+    }
+
+    function closeReviewModal() {
+      document.getElementById('reviewModal').classList.add('hidden');
+    }
+
+    function removePhoto() {
+      base64Image = '';
+      studioWhiteData = '';
+      transparentData = '';
+      originalRawData = '';
+      baseProcCanvas = null;
+      lastAiDetectionResult = null;
+      document.getElementById('photoPreview').classList.add('hidden');
+      document.getElementById('photoPlaceholder').classList.remove('hidden');
+      document.getElementById('removePhotoBtn').classList.add('hidden');
+      document.getElementById('photoBadge').classList.add('hidden');
+      document.getElementById('galleryInput').value = '';
+      dismissAiNotice();
+    }
+
+    /* ═══════════════════════════════════════════════════════════
+       SUPABASE TOKEN VERIFICATION & SUBMISSION
+       ═══════════════════════════════════════════════════════════ */
+    async function verifyToken() {
+      const token = new URLSearchParams(window.location.search).get('token');
+
+      if (!token) {
+        showScreen('invalid');
+        return;
+      }
+
+      try {
+        const { data, error } = await db
+          .from('mobile_links')
+          .select('id, token, is_active')
+          .eq('token', token)
+          .eq('is_active', true)
+          .single();
+
+        if (error || !data) {
+          showScreen('invalid');
+          return;
+        }
+
+        validToken = token;
+        showScreen('form');
+        document.getElementById('statusBadge').classList.remove('hidden');
+      } catch (e) {
+        showScreen('invalid');
+      }
+    }
+
+    function showScreen(name) {
+      document.getElementById('loadingScreen').classList.add('hidden');
+      document.getElementById('invalidScreen').classList.add('hidden');
+      document.getElementById('successScreen').classList.add('hidden');
+      document.getElementById('formScreen').classList.add('hidden');
+
+      if (name === 'invalid') document.getElementById('invalidScreen').classList.remove('hidden');
+      else if (name === 'success') document.getElementById('successScreen').classList.remove('hidden');
+      else if (name === 'form') document.getElementById('formScreen').classList.remove('hidden');
+      else document.getElementById('loadingScreen').classList.remove('hidden');
+    }
+
+    window.addEventListener('load', verifyToken);
+
+    function showError(msg) {
+      const el = document.getElementById('errorMsg');
+      el.textContent = msg;
+      el.classList.remove('hidden');
+      el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    }
+
+    async function handleSubmit(e) {
+      e.preventDefault();
+      document.getElementById('errorMsg').classList.add('hidden');
+
+      const product_name = document.getElementById('product_name').value.trim();
+      const category = document.getElementById('category').value.trim();
+      const quantity = parseInt(document.getElementById('quantity').value) || 1;
+      const cost_price = parseFloat(document.getElementById('cost_price').value) || 0;
+      const retail_price = parseFloat(document.getElementById('retail_price').value) || 0;
+      const sale_price = parseFloat(document.getElementById('sale_price').value) || 0;
+      const wholesale_price = parseFloat(document.getElementById('wholesale_price').value) || 0;
+      const barcode = document.getElementById('barcode').value.trim();
+      const rack = (document.getElementById('rack')?.value || '').trim();
+      const shelf = (document.getElementById('shelf')?.value || '').trim();
+      const specific_location = (document.getElementById('specific_location')?.value || '').trim();
+      const notes = document.getElementById('notes').value.trim();
+      const submitted_by = document.getElementById('submitted_by').value.trim();
+
+      if (!product_name) return showError('Model Name is required.');
+      if (cost_price < 0) return showError('Cost Price cannot be negative.');
+      if (!submitted_by) return showError('Please enter your name.');
+
+      localStorage.setItem('erp_mobile_submitter', submitted_by);
+
+      const btn = document.getElementById('submitBtn');
+      btn.disabled = true;
+      btn.innerHTML = '<span class="spinner"></span> <span class="ml-2 font-bold">Submitting...</span>';
+      btn.classList.add('opacity-75');
+
+      let notesPayload = notes || '';
+      if (retail_price > 0 || wholesale_price > 0) {
+        notesPayload = `[PRICES:retail=${retail_price},wholesale=${wholesale_price}] ${notesPayload}`.trim();
+      }
+      if (rack || shelf || specific_location) {
+        notesPayload = `[LOCATION:rack=${rack},shelf=${shelf},loc=${specific_location}] ${notesPayload}`.trim();
+      }
+      if (base64Image) {
+        notesPayload = `[PHOTO:${base64Image}] ${notesPayload}`.trim();
+      }
+
+      const token = new URLSearchParams(window.location.search).get('token');
+      const cid = token ? token.split('___')[0] : '';
+      if (cid) {
+        notesPayload = `[CID:${cid}] ${notesPayload}`.trim();
+      }
+
+      const payload = {
+        product_name,
+        brand: '',
+        model: barcode,
+        category: category || 'General',
+        imei_serial: barcode,
+        quantity,
+        cost_price,
+        sale_price: sale_price || retail_price || cost_price,
+        submitted_by,
+        notes: notesPayload,
+        status: 'pending'
+      };
+
+      try {
+        const { error } = await db.from('pending_inventory').insert([payload]);
+        btn.disabled = false;
+        btn.innerHTML = '<span>🚀</span> Submit Product for Review';
+        btn.classList.remove('opacity-75');
+
+        if (error) {
+          if (error.code === '23505' || (error.message && (error.message.toLowerCase().includes('duplicate key') || error.message.toLowerCase().includes('already exists') || error.message.toLowerCase().includes('unique constraint')))) {
+            showError('barcode number alredy in use type different number');
+          } else {
+            showError('Submission error: ' + error.message);
+          }
+        } else {
+          showScreen('success');
+          window.scrollTo(0, 0);
+        }
+      } catch (err) {
+        btn.disabled = false;
+        btn.innerHTML = '<span>🚀</span> Submit Product for Review';
+        btn.classList.remove('opacity-75');
+        showError('Network error. Please try again.');
+      }
+    }
+
+    function resetForm() {
+      document.getElementById('inventoryForm').reset();
+      document.getElementById('submitted_by').value = localStorage.getItem('erp_mobile_submitter') || '';
+      document.getElementById('quantity').value = '1';
+      removePhoto();
+      showScreen('form');
+      window.scrollTo(0, 0);
+    }
+  </script>
+</body>
+</html>

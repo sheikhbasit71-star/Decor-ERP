@@ -8,6 +8,7 @@
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800;900&display=swap" rel="stylesheet" />
   <script src="https://cdn.tailwindcss.com"></script>
   <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+  <script src="https://cdn.jsdelivr.net/npm/jsbarcode@3.11.5/dist/JsBarcode.all.min.js"></script>
   <style>
     body { font-family: 'Inter', sans-serif; background-color: #0b0f19; color: #f8fafc; }
     .spinner {
@@ -16,6 +17,38 @@
     }
     @keyframes spin { 0% { transform: rotate(0deg); } 100% { transform: rotate(360deg); } }
     
+    
+    /* Thermal Label Direct Print Styles (50x30mm) */
+    @media print {
+      body * {
+        visibility: hidden !important;
+      }
+      #printableStickerArea, #printableStickerArea * {
+        visibility: visible !important;
+      }
+      #printableStickerArea {
+        position: fixed !important;
+        left: 0 !important;
+        top: 0 !important;
+        width: 50mm !important;
+        height: 30mm !important;
+        margin: 0 !important;
+        padding: 1.5mm !important;
+        background: #ffffff !important;
+        color: #000000 !important;
+        display: flex !important;
+        flex-direction: column !important;
+        justify-content: space-between !important;
+        box-sizing: border-box !important;
+        font-family: Arial, sans-serif !important;
+        overflow: hidden !important;
+      }
+      @page {
+        size: 50mm 30mm;
+        margin: 0;
+      }
+    }
+
     .glass-card {
       background: rgba(17, 24, 39, 0.75);
       backdrop-filter: blur(16px);
@@ -126,6 +159,19 @@
   </div>
 
   <!-- Loading State Screen -->
+  
+  <!-- Navigation Tabs: Add Item vs Search & Scan -->
+  <div class="max-w-lg mx-auto px-4 pt-3">
+    <div class="grid grid-cols-2 gap-1.5 bg-slate-900/90 p-1.5 rounded-2xl border border-slate-800 shadow-md">
+      <button type="button" id="tabAddBtn" onclick="switchMobileTab('add')" class="py-2.5 rounded-xl text-xs font-black flex items-center justify-center gap-1.5 transition-all bg-gradient-to-r from-cyan-500 to-blue-600 text-white shadow-md">
+        <span>➕</span> Add Item
+      </button>
+      <button type="button" id="tabSearchBtn" onclick="switchMobileTab('search')" class="py-2.5 rounded-xl text-xs font-black flex items-center justify-center gap-1.5 transition-all text-slate-400 hover:text-white">
+        <span>🔍</span> Search & Scan
+      </button>
+    </div>
+  </div>
+
   <div id="loadingScreen" class="flex flex-col items-center justify-center min-h-[75vh] p-6 text-center">
     <div class="spinner !w-12 !h-12 mb-4"></div>
     <h2 class="text-lg font-bold text-slate-100">Verifying Security Token...</h2>
@@ -146,18 +192,90 @@
     </button>
   </div>
 
-  <!-- Success Screen -->
-  <div id="successScreen" class="hidden flex flex-col items-center justify-center min-h-[75vh] p-6 text-center">
-    <div class="w-20 h-20 bg-emerald-500/20 border border-emerald-500/30 rounded-3xl flex items-center justify-center mb-4 text-emerald-400 text-4xl shadow-xl shadow-emerald-500/10">
+  <!-- Success Screen with Direct Thermal Barcode Label Print -->
+  <div id="successScreen" class="hidden flex flex-col items-center justify-center min-h-[75vh] p-4 text-center max-w-lg mx-auto space-y-4">
+    <div class="w-16 h-16 bg-emerald-500/20 border border-emerald-500/30 rounded-2xl flex items-center justify-center text-emerald-400 text-3xl shadow-xl shadow-emerald-500/10">
       ✓
     </div>
-    <h2 class="text-2xl font-black text-slate-100 mb-1">Item Submitted! 🚀</h2>
-    <p class="text-slate-400 text-xs max-w-xs mb-8">
-      Your product photo & details were received and are waiting for admin approval on the desktop system.
-    </p>
-    <button onclick="resetForm()" class="w-full max-w-xs py-3.5 bg-gradient-to-r from-blue-600 to-indigo-600 active:from-blue-700 active:to-indigo-700 text-white font-bold rounded-2xl shadow-lg shadow-indigo-600/30 transition-all flex items-center justify-center gap-2">
-      <span>➕</span> Add Another Item
-    </button>
+    <div>
+      <h2 class="text-xl font-black text-slate-100">Item Submitted Successfully! 🚀</h2>
+      <p class="text-slate-400 text-xs mt-1">Saved to ERP database for desktop approval.</p>
+    </div>
+
+    <!-- Live Thermal Sticker Preview (50x30mm ratio) -->
+    <div class="w-full max-w-xs bg-white text-black p-3 rounded-2xl shadow-2xl border-2 border-emerald-500/40 text-left space-y-1">
+      <div class="flex items-center justify-between border-b border-gray-200 pb-1">
+        <span class="text-[11px] font-extrabold uppercase tracking-wider text-slate-900">Decora ERP</span>
+        <span id="stickerLocation" class="text-[9px] font-bold text-emerald-700 bg-emerald-50 px-1.5 py-0.5 rounded">Rack - Shelf</span>
+      </div>
+      <div id="stickerName" class="text-xs font-black truncate text-slate-900">Product Name</div>
+      
+      <!-- Visual Barcode -->
+      <div class="flex flex-col items-center justify-center py-0.5 bg-slate-50/50 rounded">
+        <svg id="successBarcodeSvg" class="w-full max-h-12"></svg>
+        <div id="stickerBarcodeText" class="font-mono text-[10px] font-bold tracking-widest text-slate-800">BC000000</div>
+      </div>
+
+      <div class="flex items-center justify-between pt-1 border-t border-gray-200 text-xs">
+        <div>
+          <span class="text-[9px] text-gray-500 block uppercase font-bold">Tag Code</span>
+          <span id="stickerPriceCode" class="font-mono font-black text-slate-900 text-xs">---</span>
+        </div>
+        <div class="text-right">
+          <span class="text-[9px] text-gray-500 block uppercase font-bold">Price</span>
+          <span id="stickerPrice" class="font-black text-emerald-600 text-xs">Rs. 0</span>
+        </div>
+      </div>
+    </div>
+
+    <!-- Instant Print & Next Action Buttons -->
+    <div class="w-full max-w-xs space-y-2 pt-2">
+      <button type="button" onclick="printStickerFromSuccess()" class="w-full py-3.5 bg-gradient-to-r from-emerald-500 to-teal-600 hover:from-emerald-600 hover:to-teal-700 active:scale-[0.98] text-white font-black rounded-2xl shadow-xl shadow-emerald-500/25 text-sm flex items-center justify-center gap-2 transition-all cursor-pointer">
+        <span>🖨️</span> Print Sticker Now (Direct Thermal)
+      </button>
+
+      <button type="button" onclick="resetForm()" class="w-full py-3 bg-slate-800 hover:bg-slate-700 active:scale-[0.98] text-slate-200 font-bold rounded-2xl border border-slate-700 text-xs flex items-center justify-center gap-2 transition-all">
+        <span>➕</span> Add Another Item
+      </button>
+    </div>
+  </div>
+
+    <!-- Search & Barcode Look-up Screen -->
+  <div id="searchScreen" class="hidden max-w-lg mx-auto p-4 space-y-4">
+    <div class="glass-card rounded-2xl p-4 space-y-3">
+      <div class="flex items-center justify-between">
+        <h3 class="text-xs font-black text-cyan-400 uppercase tracking-wider flex items-center gap-1.5">
+          <span>🔍</span> Search & Barcode Look-up
+        </h3>
+        <span id="searchResultCount" class="text-[10px] text-slate-400 font-mono">0 items</span>
+      </div>
+
+      <div class="flex items-center gap-2">
+        <div class="relative flex-1">
+          <input 
+            type="text" 
+            id="mobileSearchInput" 
+            placeholder="Search name, category, barcode..." 
+            oninput="handleMobileSearch(event)"
+            class="w-full pl-9 pr-3.5 py-2.5 bg-slate-800/80 border border-slate-700 rounded-xl text-xs text-white placeholder:text-slate-500 focus:border-cyan-400 outline-none"
+          />
+          <span class="absolute left-3 top-2.5 text-slate-400 text-xs">🔍</span>
+        </div>
+        <button 
+          type="button" 
+          onclick="openLiveBarcodeScanSearch()" 
+          class="px-3.5 py-2.5 bg-gradient-to-r from-cyan-500 to-blue-600 active:scale-95 text-white rounded-xl text-xs font-bold shrink-0 flex items-center gap-1.5 shadow-md shadow-cyan-500/20"
+          title="Scan barcode with phone camera"
+        >
+          <span>📷</span> Scan Barcode
+        </button>
+      </div>
+    </div>
+
+    <!-- Live Search Results Container -->
+    <div id="searchResultsList" class="space-y-3">
+      <div class="p-8 text-center text-slate-400 text-xs">Loading items...</div>
+    </div>
   </div>
 
   <!-- Main Form Screen -->
@@ -281,7 +399,21 @@
 
           <div class="space-y-1">
             <label class="text-[10px] font-bold text-blue-400 uppercase tracking-wider block">Wholesale Price</label>
-            <input type="number" id="wholesale_price" min="0" step="any" placeholder="0" class="w-full px-3 py-2 bg-slate-800/80 border border-blue-500/30 rounded-xl text-xs font-bold text-blue-400 focus:border-blue-400 outline-none" />
+            <input type="number" id="wholesale_price" min="0" step="any" placeholder="0" oninput="autoCipherPriceCode()" class="w-full px-3 py-2 bg-slate-800/80 border border-blue-500/30 rounded-xl text-xs font-bold text-blue-400 focus:border-blue-400 outline-none" />
+          </div>
+
+          <!-- Secret Price Code (Tag Code) Auto-Cipher -->
+          <div class="col-span-2 space-y-1 bg-amber-500/10 p-2.5 rounded-xl border border-amber-500/25">
+            <div class="flex items-center justify-between">
+              <label class="text-[10px] font-bold text-amber-300 uppercase tracking-wider block">Secret Price Code (Tag Code)</label>
+              <span class="text-[9px] text-amber-400/90 font-mono">Auto from Wholesale</span>
+            </div>
+            <div class="flex items-center gap-2">
+              <input type="text" id="price_code" placeholder="e.g. EBZZ" class="w-full px-3 py-2 bg-slate-900/90 border border-amber-500/30 rounded-xl text-xs font-mono font-bold text-amber-300 uppercase focus:border-amber-400 outline-none" />
+              <button type="button" onclick="autoCipherPriceCode()" class="px-2.5 py-2 bg-amber-500/20 hover:bg-amber-500/30 text-amber-300 border border-amber-500/30 rounded-xl text-[11px] font-bold shrink-0 active:scale-95 transition-all">
+                ⚡ Cipher
+              </button>
+            </div>
           </div>
         </div>
       </div>
@@ -293,8 +425,18 @@
         </h3>
 
         <div class="space-y-1">
-          <label class="text-[11px] font-bold text-slate-400 uppercase tracking-wider block">Barcode / Item Code (Optional)</label>
-          <input type="text" id="barcode" placeholder="Scan or type barcode/SKU" class="w-full px-3.5 py-2.5 bg-slate-800/80 border border-indigo-500/30 rounded-xl font-mono text-xs text-indigo-300 focus:border-indigo-400 outline-none placeholder:text-slate-500" />
+          <div class="flex items-center justify-between">
+            <label class="text-[11px] font-bold text-slate-400 uppercase tracking-wider block">Barcode / Item Code</label>
+            <button type="button" onclick="generateRandomBarcode()" class="text-[11px] font-bold text-cyan-400 hover:text-cyan-300 flex items-center gap-1 active:scale-95">
+              ⚡ Auto-Generate Barcode
+            </button>
+          </div>
+          <div class="flex items-center gap-2">
+            <input type="text" id="barcode" placeholder="Scan or type barcode/SKU" class="w-full px-3.5 py-2.5 bg-slate-800/80 border border-indigo-500/30 rounded-xl font-mono text-xs text-indigo-300 focus:border-indigo-400 outline-none placeholder:text-slate-500" />
+            <button type="button" onclick="openLiveBarcodeScanSearch(true)" class="px-3 py-2.5 bg-indigo-500/20 text-indigo-300 border border-indigo-500/40 rounded-xl text-xs font-bold shrink-0 flex items-center gap-1 active:scale-95">
+              📷 Scan
+            </button>
+          </div>
         </div>
 
         <div class="space-y-1">
@@ -1264,15 +1406,62 @@ Return STRICTLY a JSON object with keys: is_item_detected, item_label, name, cat
       }
     }
 
+    let lastSubmittedItem = null;
+    let allCatalogItems = [];
+
+    function switchMobileTab(tab) {
+      const addBtn = document.getElementById('tabAddBtn');
+      const searchBtn = document.getElementById('tabSearchBtn');
+      if (tab === 'add') {
+        showScreen('form');
+        if (addBtn) addBtn.className = 'py-2.5 rounded-xl text-xs font-black flex items-center justify-center gap-1.5 transition-all bg-gradient-to-r from-cyan-500 to-blue-600 text-white shadow-md';
+        if (searchBtn) searchBtn.className = 'py-2.5 rounded-xl text-xs font-black flex items-center justify-center gap-1.5 transition-all text-slate-400 hover:text-white';
+      } else {
+        showScreen('search');
+        if (searchBtn) searchBtn.className = 'py-2.5 rounded-xl text-xs font-black flex items-center justify-center gap-1.5 transition-all bg-gradient-to-r from-cyan-500 to-blue-600 text-white shadow-md';
+        if (addBtn) addBtn.className = 'py-2.5 rounded-xl text-xs font-black flex items-center justify-center gap-1.5 transition-all text-slate-400 hover:text-white';
+        loadMobileSearchCatalog();
+      }
+    }
+
+    function autoCipherPriceCode() {
+      const wVal = parseFloat(document.getElementById('wholesale_price')?.value) || 0;
+      const cVal = parseFloat(document.getElementById('cost_price')?.value) || 0;
+      const sVal = parseFloat(document.getElementById('sale_price')?.value) || 0;
+      const base = wVal > 0 ? wVal : (cVal > 0 ? cVal : sVal);
+      const num = Math.round(base);
+      if (num > 0) {
+        const map = { '1':'A', '2':'B', '3':'C', '4':'D', '5':'E', '6':'F', '7':'G', '8':'H', '9':'I', '0':'Z' };
+        const code = String(num).split('').map(d => map[d] || d).join('');
+        const pInput = document.getElementById('price_code');
+        if (pInput) pInput.value = code;
+      }
+    }
+
+    function generateRandomBarcode() {
+      const rand = Math.floor(100000 + Math.random() * 900000);
+      const code = 'BC26' + rand;
+      const bInput = document.getElementById('barcode');
+      if (bInput) {
+        bInput.value = code;
+        showAiNotice('Generated Barcode', code);
+      }
+    }
+
     function showScreen(name) {
       document.getElementById('loadingScreen').classList.add('hidden');
       document.getElementById('invalidScreen').classList.add('hidden');
       document.getElementById('successScreen').classList.add('hidden');
       document.getElementById('formScreen').classList.add('hidden');
+      const searchScreen = document.getElementById('searchScreen');
+      if (searchScreen) searchScreen.classList.add('hidden');
 
       if (name === 'invalid') document.getElementById('invalidScreen').classList.remove('hidden');
       else if (name === 'success') document.getElementById('successScreen').classList.remove('hidden');
       else if (name === 'form') document.getElementById('formScreen').classList.remove('hidden');
+      else if (name === 'search') {
+        if (searchScreen) searchScreen.classList.remove('hidden');
+      }
       else document.getElementById('loadingScreen').classList.remove('hidden');
     }
 
@@ -1314,9 +1503,13 @@ Return STRICTLY a JSON object with keys: is_item_detected, item_label, name, cat
       btn.innerHTML = '<span class="spinner"></span> <span class="ml-2 font-bold">Submitting...</span>';
       btn.classList.add('opacity-75');
 
+      const price_code = (document.getElementById('price_code')?.value || '').trim().toUpperCase();
       let notesPayload = notes || '';
-      if (retail_price > 0 || wholesale_price > 0) {
-        notesPayload = `[PRICES:retail=${retail_price},wholesale=${wholesale_price}] ${notesPayload}`.trim();
+      if (retail_price > 0 || wholesale_price > 0 || price_code) {
+        notesPayload = `[PRICES:retail=${retail_price},wholesale=${wholesale_price},code=${price_code}] ${notesPayload}`.trim();
+      }
+      if (price_code) {
+        notesPayload = `[PRICE_CODE:${price_code}] ${notesPayload}`.trim();
       }
       if (rack || shelf || specific_location) {
         notesPayload = `[LOCATION:rack=${rack},shelf=${shelf},loc=${specific_location}] ${notesPayload}`.trim();
@@ -1358,6 +1551,44 @@ Return STRICTLY a JSON object with keys: is_item_detected, item_label, name, cat
             showError('Submission error: ' + error.message);
           }
         } else {
+          // Prepare sticker preview
+          const pCode = (document.getElementById('price_code')?.value || '').trim().toUpperCase() || (function() {
+            const base = wholesale_price || cost_price || sale_price || 0;
+            const num = Math.round(base);
+            const map = { '1':'A', '2':'B', '3':'C', '4':'D', '5':'E', '6':'F', '7':'G', '8':'H', '9':'I', '0':'Z' };
+            return num > 0 ? String(num).split('').map(d => map[d] || d).join('') : '---';
+          })();
+
+          const finalBarcode = barcode || ('BC26' + Math.floor(100000 + Math.random() * 900000));
+          const locStr = (rack ? 'Rack ' + rack : '') + (rack && shelf ? ' • ' : '') + (shelf ? 'Shelf ' + shelf : '') + (specific_location ? ' (' + specific_location + ')' : '');
+
+          lastSubmittedItem = {
+            name: product_name,
+            barcode: finalBarcode,
+            price: retail_price || sale_price || cost_price || 0,
+            price_code: pCode,
+            location: locStr
+          };
+
+          // Render live visual barcode sticker
+          document.getElementById('stickerName').textContent = product_name;
+          document.getElementById('stickerLocation').textContent = locStr || 'Storage';
+          document.getElementById('stickerBarcodeText').textContent = finalBarcode;
+          document.getElementById('stickerPriceCode').textContent = pCode;
+          document.getElementById('stickerPrice').textContent = 'Rs. ' + Number(lastSubmittedItem.price).toLocaleString();
+
+          try {
+            JsBarcode('#successBarcodeSvg', finalBarcode, {
+              format: 'CODE128',
+              width: 1.6,
+              height: 42,
+              displayValue: false,
+              margin: 0
+            });
+          } catch (e) {
+            console.warn('Barcode render error:', e);
+          }
+
           showScreen('success');
           window.scrollTo(0, 0);
         }
@@ -1377,6 +1608,270 @@ Return STRICTLY a JSON object with keys: is_item_detected, item_label, name, cat
       showScreen('form');
       window.scrollTo(0, 0);
     }
+  
+    /* ═══════════════════════════════════════════════════════════
+       STICKER PRINTING (DIRECT 50x30mm THERMAL OUTPUT)
+       ═══════════════════════════════════════════════════════════ */
+    function printStickerFromSuccess() {
+      if (!lastSubmittedItem) return;
+      printLabelItem(lastSubmittedItem);
+    }
+
+    function printLabelItem(item) {
+      const area = document.getElementById('printableStickerArea');
+      if (!area) return;
+
+      document.getElementById('printAreaName').textContent = item.name || item.product_name || 'Product';
+      document.getElementById('printAreaLoc').textContent = item.location || '';
+      document.getElementById('printAreaCode').textContent = item.barcode || item.model || '';
+      document.getElementById('printAreaTag').textContent = item.price_code ? 'TAG: ' + item.price_code : '';
+      document.getElementById('printAreaPrice').textContent = 'Rs. ' + Number(item.price || item.retail_price || item.sale_price || 0).toLocaleString();
+
+      const bCode = item.barcode || item.model || 'BC26000000';
+      try {
+        JsBarcode('#printAreaSvg', bCode, {
+          format: 'CODE128',
+          width: 1.6,
+          height: 40,
+          displayValue: false,
+          margin: 0
+        });
+      } catch (e) {}
+
+      area.style.display = 'flex';
+      setTimeout(() => {
+        window.print();
+        setTimeout(() => { area.style.display = 'none'; }, 1000);
+      }, 100);
+    }
+
+    /* ═══════════════════════════════════════════════════════════
+       MOBILE SEARCH CATALOG & LIVE BARCODE SCAN LOOK-UP
+       ═══════════════════════════════════════════════════════════ */
+    async function loadMobileSearchCatalog() {
+      const listEl = document.getElementById('searchResultsList');
+      const countEl = document.getElementById('searchResultCount');
+      if (!listEl) return;
+      listEl.innerHTML = '<div class="p-8 text-center text-slate-400 text-xs"><span class="spinner mr-2"></span> Loading catalog items...</div>';
+
+      try {
+        const { data, error } = await db
+          .from('pending_inventory')
+          .select('*')
+          .order('created_at', { ascending: false })
+          .limit(100);
+
+        if (error || !data) {
+          listEl.innerHTML = '<div class="p-6 text-center text-rose-400 text-xs">Could not load items from cloud</div>';
+          return;
+        }
+
+        allCatalogItems = data.map(parseCatalogItem);
+        if (countEl) countEl.textContent = `${allCatalogItems.length} items`;
+        renderCatalogItems(allCatalogItems);
+      } catch (err) {
+        listEl.innerHTML = '<div class="p-6 text-center text-rose-400 text-xs">Error loading catalog: ' + err.message + '</div>';
+      }
+    }
+
+    function parseCatalogItem(item) {
+      let notes = item.notes || '';
+      let image = null;
+      let retail_price = item.sale_price || item.cost_price || 0;
+      let wholesale_price = item.cost_price || 0;
+      let price_code = '';
+      let rack = '', shelf = '', specific_location = '';
+
+      if (notes.includes('[PHOTO:')) {
+        try { image = notes.split('[PHOTO:')[1].split(']')[0]; } catch(e) {}
+      }
+      if (notes.includes('[PRICES:')) {
+        const m = notes.match(/\[PRICES:retail=([\d.]+),wholesale=([\d.]+)(?:,code=([A-Za-z0-9]+))?\]/);
+        if (m) {
+          retail_price = parseFloat(m[1]) || retail_price;
+          wholesale_price = parseFloat(m[2]) || wholesale_price;
+          if (m[3]) price_code = m[3].trim().toUpperCase();
+        }
+      }
+      if (!price_code && notes.includes('[PRICE_CODE:')) {
+        const m = notes.match(/\[PRICE_CODE:(.*?)\]/);
+        if (m) price_code = m[1].trim().toUpperCase();
+      }
+      if (!price_code && wholesale_price > 0) {
+        const map = { '1':'A', '2':'B', '3':'C', '4':'D', '5':'E', '6':'F', '7':'G', '8':'H', '9':'I', '0':'Z' };
+        price_code = String(Math.round(wholesale_price)).split('').map(d => map[d] || d).join('');
+      }
+      if (notes.includes('[LOCATION:')) {
+        const m = notes.match(/\[LOCATION:rack=(.*?),shelf=(.*?),loc=(.*?)\]/);
+        if (m) {
+          rack = m[1].trim();
+          shelf = m[2].trim();
+          specific_location = m[3].trim();
+        }
+      }
+
+      const locStr = (rack ? 'Rack ' + rack : '') + (rack && shelf ? ' • ' : '') + (shelf ? 'Shelf ' + shelf : '') + (specific_location ? ' (' + specific_location + ')' : '');
+
+      return {
+        id: item.id,
+        name: item.product_name,
+        category: item.category || 'General',
+        barcode: item.model || item.imei_serial || '',
+        quantity: item.quantity || 1,
+        retail_price,
+        wholesale_price,
+        price: retail_price,
+        price_code,
+        location: locStr,
+        status: item.status || 'pending',
+        image,
+        created_at: item.created_at
+      };
+    }
+
+    function renderCatalogItems(items) {
+      const listEl = document.getElementById('searchResultsList');
+      if (!listEl) return;
+
+      if (!items || items.length === 0) {
+        listEl.innerHTML = '<div class="glass-card rounded-2xl p-8 text-center text-slate-400 text-xs">No matching products found.</div>';
+        return;
+      }
+
+      listEl.innerHTML = items.map(it => `
+        <div class="glass-card rounded-2xl p-3.5 space-y-2 border border-slate-700/60 shadow-md">
+          <div class="flex items-start gap-3">
+            ${it.image ? `
+              <img src="${it.image}" class="w-14 h-14 object-contain rounded-xl bg-slate-900 border border-slate-700 shrink-0" />
+            ` : `
+              <div class="w-14 h-14 rounded-xl bg-slate-800 border border-slate-700 flex items-center justify-center text-slate-500 text-xl shrink-0">
+                📦
+              </div>
+            `}
+            <div class="flex-1 min-w-0">
+              <div class="flex items-center justify-between gap-1">
+                <span class="text-[10px] font-bold text-cyan-400 uppercase tracking-wide truncate">${it.category}</span>
+                <span class="text-[9px] font-bold px-2 py-0.5 rounded-full ${it.status === 'approved' ? 'bg-emerald-500/20 text-emerald-400 border border-emerald-500/40' : 'bg-amber-500/20 text-amber-400 border border-amber-500/40'}">
+                  ${it.status}
+                </span>
+              </div>
+              <h4 class="text-sm font-bold text-white truncate leading-snug">${it.name}</h4>
+              ${it.barcode ? `
+                <div class="font-mono text-[11px] text-indigo-300 mt-0.5 flex items-center gap-1">
+                  <span>🏷️</span> ${it.barcode}
+                </div>
+              ` : ''}
+              ${it.location ? `
+                <div class="text-[10px] text-emerald-400 font-medium mt-0.5 flex items-center gap-1">
+                  <span>📍</span> ${it.location}
+                </div>
+              ` : ''}
+            </div>
+          </div>
+
+          <div class="pt-2 border-t border-slate-800 flex items-center justify-between">
+            <div class="flex items-center gap-3 text-xs">
+              <div>
+                <span class="text-[9px] text-slate-400 uppercase block font-bold">Retail</span>
+                <span class="font-bold text-white">Rs. ${Number(it.retail_price || 0).toLocaleString()}</span>
+              </div>
+              ${it.price_code ? `
+                <div>
+                  <span class="text-[9px] text-amber-400 uppercase block font-bold">Tag Code</span>
+                  <span class="font-mono font-black text-amber-300 text-xs">${it.price_code}</span>
+                </div>
+              ` : ''}
+              <div>
+                <span class="text-[9px] text-slate-400 uppercase block font-bold">Stock</span>
+                <span class="font-bold text-slate-200">${it.quantity}</span>
+              </div>
+            </div>
+
+            <button 
+              type="button" 
+              onclick='printLabelItem(${JSON.stringify(it).replace(/'/g, "&#39;")})'
+              class="px-3 py-1.5 bg-gradient-to-r from-emerald-500 to-teal-600 hover:from-emerald-600 hover:to-teal-700 active:scale-95 text-white rounded-xl text-xs font-bold flex items-center gap-1 shadow-md shadow-emerald-500/20"
+            >
+              <span>🖨️</span> Print Label
+            </button>
+          </div>
+        </div>
+      `).join('');
+    }
+
+    function handleMobileSearch(e) {
+      const q = (e.target.value || '').trim().toLowerCase();
+      if (!q) {
+        renderCatalogItems(allCatalogItems);
+        return;
+      }
+      const filtered = allCatalogItems.filter(it => 
+        (it.name || '').toLowerCase().includes(q) ||
+        (it.category || '').toLowerCase().includes(q) ||
+        (it.barcode || '').toLowerCase().includes(q) ||
+        (it.location || '').toLowerCase().includes(q) ||
+        (it.price_code || '').toLowerCase().includes(q)
+      );
+      renderCatalogItems(filtered);
+    }
+
+    /* Live Barcode Camera Scanner for Look-up */
+    let barcodeScannerActive = false;
+    async function openLiveBarcodeScanSearch(isForFormBarcode = false) {
+      if ('BarcodeDetector' in window) {
+        try {
+          const detector = new BarcodeDetector({ formats: ['code_128', 'ean_13', 'ean_8', 'qr_code', 'upc_a', 'data_matrix'] });
+          openLiveScanner();
+          const video = document.getElementById('cameraVideo');
+
+          const checkBarcodeInterval = setInterval(async () => {
+            if (!mediaStream || video.paused) {
+              clearInterval(checkBarcodeInterval);
+              return;
+            }
+            try {
+              const barcodes = await detector.detect(video);
+              if (barcodes && barcodes.length > 0) {
+                const rawVal = barcodes[0].rawValue;
+                clearInterval(checkBarcodeInterval);
+                closeLiveScanner();
+                
+                if (isForFormBarcode) {
+                  document.getElementById('barcode').value = rawVal;
+                  showAiNotice('Barcode Scanned', rawVal);
+                } else {
+                  switchMobileTab('search');
+                  const sInput = document.getElementById('mobileSearchInput');
+                  if (sInput) {
+                    sInput.value = rawVal;
+                    handleMobileSearch({ target: { value: rawVal } });
+                  }
+                }
+              }
+            } catch (err) {}
+          }, 350);
+          return;
+        } catch (e) {
+          console.warn('BarcodeDetector error:', e);
+        }
+      }
+
+      // Fallback prompt
+      const entered = prompt('Scan barcode with handheld scanner or enter barcode number:');
+      if (entered) {
+        if (isForFormBarcode) {
+          document.getElementById('barcode').value = entered.trim();
+        } else {
+          switchMobileTab('search');
+          const sInput = document.getElementById('mobileSearchInput');
+          if (sInput) {
+            sInput.value = entered.trim();
+            handleMobileSearch({ target: { value: entered.trim() } });
+          }
+        }
+      }
+    }
+
   </script>
 </body>
 </html>
